@@ -7,7 +7,12 @@ export type ApiDocument = {
   size_bytes: number
   character_count: number
   uploaded_at: string
+  page_spans: { page_number: number; start_char: number; end_char: number }[]
 }
+
+export type ApiPageSpan = { page_number: number; start_char: number; end_char: number }
+
+export type DocumentDetails = ApiDocument & { text: string }
 
 export type Evidence = {
   document_id: string
@@ -18,6 +23,7 @@ export type Evidence = {
   start_char: number
   end_char: number
   section_path: string[]
+  source_pages: number[]
 }
 
 export type SearchResult = {
@@ -27,11 +33,63 @@ export type SearchResult = {
   total_chunks: number
 }
 
+export type GeneratedAnswer = {
+  query: string
+  answer: string
+  strategy: string
+  model: string
+  citations: { document_id: string; filename: string; chunk_index: number; quote: string; verified: boolean; source_pages: number[] }[]
+  citation_precision: number
+  evidence_coverage: number
+  retrieval_latency_ms: number
+  generation_latency_ms: number
+  input_tokens?: number | null
+  output_tokens?: number | null
+  faithfulness_score?: number | null
+  faithfulness_judge_model?: string | null
+  faithfulness_judge_latency_ms?: number | null
+  faithfulness_claims?: { claim: string; supported: boolean; explanation: string }[]
+}
+
+export type EvaluationRequest = {
+  cases: { id: string; query: string; relevant_passages: { document_id: string; start_char: number; end_char: number }[] }[]
+  strategies: string[]
+  cutoffs: number[]
+}
+
+export type EvaluationResult = {
+  run_id?: string | null
+  benchmark_id?: string | null
+  created_at?: string | null
+  case_count: number
+  cutoffs: number[]
+  results: { strategy: string; query_count: number; latency_ms_mean: number; recall_at_k: Record<string, number>; precision_at_k: Record<string, number>; mrr: number; ndcg_at_k: Record<string, number>; queries: { case_id: string; query: string; relevant_chunk_count: number; retrieved_chunk_ids: string[]; latency_ms: number; recall_at_k: Record<string, number>; precision_at_k: Record<string, number>; reciprocal_rank: number; ndcg_at_k: Record<string, number> }[] }[]
+}
+
+export type Benchmark = {
+  id: string
+  name: string
+  created_at: string
+  cases: EvaluationRequest['cases']
+  strategies: string[]
+  cutoffs: number[]
+}
+
+export type SavedRun = {
+  id: string
+  benchmark_id: string | null
+  created_at: string
+  request: EvaluationRequest
+  result: EvaluationResult
+}
+
+export type EvaluationRunList = { items: SavedRun[]; total: number }
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, init)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    const detail = typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status})`
+    const detail = typeof body?.detail === 'string' ? body.detail : Array.isArray(body?.detail) ? body.detail.map((item: { msg?: string }) => item.msg ?? 'Invalid request').join('; ') : `Request failed (${response.status})`
     throw new Error(detail)
   }
   return response.json() as Promise<T>
@@ -42,18 +100,44 @@ export async function getDocuments(): Promise<ApiDocument[]> {
   return result.items
 }
 
+export async function getDocumentDetails(id: string): Promise<DocumentDetails> {
+  return request<DocumentDetails>(`/documents/${encodeURIComponent(id)}`)
+}
+
 export async function uploadDocument(file: File): Promise<ApiDocument> {
   const form = new FormData()
   form.append('file', file)
   return request<ApiDocument>('/documents', { method: 'POST', body: form })
 }
 
-export async function search(query: string, strategy: string, documentIds?: string[]): Promise<SearchResult> {
+export async function search(query: string, strategy: string, documentIds?: string[], topK = 5): Promise<SearchResult> {
   return request<SearchResult>('/retrieval/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, strategy, top_k: 5, document_ids: documentIds?.length ? documentIds : null }),
+    body: JSON.stringify({ query, strategy, top_k: topK, document_ids: documentIds?.length ? documentIds : null }),
   })
 }
+
+export async function generateAnswer(query: string, strategy: string, documentIds?: string[], topK = 5): Promise<GeneratedAnswer> {
+  return request<GeneratedAnswer>('/answers', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, strategy, top_k: topK, document_ids: documentIds?.length ? documentIds : null }),
+  })
+}
+
+export async function runEvaluation(payload: EvaluationRequest): Promise<EvaluationResult> {
+  return request<EvaluationResult>('/evaluation/run', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  })
+}
+
+export async function getBenchmarks(): Promise<Benchmark[]> { return request<Benchmark[]>('/evaluation/benchmarks') }
+export async function createBenchmark(payload: Omit<Benchmark, 'id' | 'created_at'>): Promise<Benchmark> {
+  return request<Benchmark>('/evaluation/benchmarks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+}
+export async function runSavedBenchmark(id: string): Promise<EvaluationResult> {
+  return request<EvaluationResult>(`/evaluation/benchmarks/${encodeURIComponent(id)}/run`, { method: 'POST' })
+}
+export async function getEvaluationRuns(): Promise<EvaluationRunList> { return request<EvaluationRunList>('/evaluation/runs?limit=100') }
 
 export const API_URL = API_BASE
