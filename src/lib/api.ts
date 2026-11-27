@@ -1,5 +1,20 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000/api/v1').replace(/\/$/, '')
 
+export type SessionInfo = { authenticated: boolean; csrf_token: string; workspace_expires_in_hours: number | null; sign_in_available: boolean }
+let sessionRequest: Promise<SessionInfo> | null = null
+
+export function getSessionInfo(): Promise<SessionInfo> {
+  if (!sessionRequest) {
+    sessionRequest = fetch(`${API_BASE}/session`, { credentials: 'include' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Could not start a private temporary workspace.')
+        return response.json() as Promise<SessionInfo>
+      })
+      .catch(error => { sessionRequest = null; throw error })
+  }
+  return sessionRequest
+}
+
 export type ApiDocument = {
   id: string
   filename: string
@@ -86,7 +101,11 @@ export type SavedRun = {
 export type EvaluationRunList = { items: SavedRun[]; total: number }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init)
+  const session = await getSessionInfo()
+  const headers = new Headers(init?.headers)
+  const method = (init?.method ?? 'GET').toUpperCase()
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) headers.set('X-CSRF-Token', session.csrf_token)
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: 'include' })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const detail = typeof body?.detail === 'string' ? body.detail : Array.isArray(body?.detail) ? body.detail.map((item: { msg?: string }) => item.msg ?? 'Invalid request').join('; ') : `Request failed (${response.status})`
@@ -141,3 +160,11 @@ export async function runSavedBenchmark(id: string): Promise<EvaluationResult> {
 export async function getEvaluationRuns(): Promise<EvaluationRunList> { return request<EvaluationRunList>('/evaluation/runs?limit=100') }
 
 export const API_URL = API_BASE
+export function signInToSave(): void {
+  window.location.assign(`${API_BASE}/auth/login`)
+}
+export async function signOut(): Promise<void> {
+  await request<{ authenticated: boolean }>('/auth/logout', { method: 'POST' })
+  sessionRequest = null
+  window.location.reload()
+}

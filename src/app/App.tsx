@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiDocument, Benchmark, Evidence, GeneratedAnswer, SavedRun, createBenchmark, generateAnswer, getDocumentDetails, getDocuments, getEvaluationRuns, getBenchmarks, runSavedBenchmark, search, uploadDocument } from '../lib/api'
+import { ApiDocument, Benchmark, Evidence, GeneratedAnswer, SavedRun, SessionInfo, createBenchmark, generateAnswer, getDocumentDetails, getDocuments, getEvaluationRuns, getBenchmarks, getSessionInfo, runSavedBenchmark, search, signInToSave, signOut, uploadDocument } from '../lib/api'
 import {
   Activity, ArrowRight, ArrowUpRight, BookOpen, Check,
   CircleHelp, Clock3, Command, Database, FileText, FlaskConical,
@@ -23,6 +23,7 @@ function App() {
   const [apiDocuments, setApiDocuments] = useState<ApiDocument[]>([])
   const [evaluationRuns, setEvaluationRuns] = useState<SavedRun[]>([])
   const [apiStatus, setApiStatus] = useState<'loading' | 'connected' | 'offline'>('loading')
+  const [workspaceSession, setWorkspaceSession] = useState<SessionInfo | null>(null)
   const [toast, setToast] = useState('')
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -63,7 +64,10 @@ function App() {
       notify(error instanceof Error ? error.message : 'Upload failed.')
     } finally { setUploading(false) }
   }
-  useEffect(() => { void refreshDocuments(); void refreshDashboardRuns() }, [])
+  useEffect(() => {
+    void refreshDocuments(); void refreshDashboardRuns()
+    void getSessionInfo().then(setWorkspaceSession).catch(() => setWorkspaceSession(null))
+  }, [])
   const pageTitle: Record<Page, string> = {
     Overview: 'Retrieval Lab overview', Documents: 'Your documents',
     Compare: 'Compare retrieval strategies', Evaluations: 'Evaluation runs',
@@ -81,7 +85,7 @@ function App() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumbs"><span>Retrieval Lab</span><span className="crumb-slash">/</span><strong>{page}</strong></div><div className="top-actions"><div className={`connected-pill ${apiStatus === 'offline' ? 'offline' : ''}`}><span /> {apiStatus === 'connected' ? 'API connected' : apiStatus === 'loading' ? 'Connecting…' : 'API unavailable'}</div></div></header>
+      <header className="topbar"><div className="breadcrumbs"><span>Retrieval Lab</span><span className="crumb-slash">/</span><strong>{page}</strong></div><div className="top-actions"><div className="workspace-retention" title="Temporary documents and results are isolated to this browser and automatically deleted after the retention period."><ShieldCheck size={13}/>{workspaceSession?.authenticated ? 'Saved workspace' : workspaceSession ? `Temporary · ${workspaceSession.workspace_expires_in_hours}h` : 'Starting private workspace'}</div>{workspaceSession?.sign_in_available && !workspaceSession.authenticated && <button className="save-workspace-button" onClick={signInToSave}>Sign in to save</button>}{workspaceSession?.authenticated && <button className="save-workspace-button" onClick={() => void signOut()}>Sign out</button>}<div className={`connected-pill ${apiStatus === 'offline' ? 'offline' : ''}`}><span /> {apiStatus === 'connected' ? 'API connected' : apiStatus === 'loading' ? 'Connecting…' : 'API unavailable'}</div></div></header>
       <div className="page-wrap">
         <div className="page-heading"><div><div className="eyebrow">RETRIEVAL WORKSPACE</div><h1>{pageTitle[page]}<span className="wave">{page === 'Overview' ? ' ✦' : ''}</span></h1><p>{page === 'Overview' ? 'Here’s what’s happening in your retrieval workspace.' : page === 'Documents' ? 'Manage the knowledge sources behind your experiments.' : page === 'Compare' ? 'Run the same question through every retriever and compare the evidence.' : 'Measure retrieval quality against your labeled evidence.'}</p></div>{page === 'Documents' ? <button className="button primary" onClick={beginUpload}><Plus size={16} /> Add documents</button> : page === 'Evaluations' ? <button className="button primary" onClick={() => document.querySelector<HTMLInputElement>('.benchmark-builder input')?.focus()}><Plus size={16} /> New evaluation</button> : page === 'Compare' ? <div className={`connected-pill ${apiStatus === 'offline' ? 'offline' : ''}`}><span /> {apiStatus === 'connected' ? 'API connected' : apiStatus === 'loading' ? 'Connecting…' : 'API unavailable'}</div> : <button className="button secondary" onClick={() => setPage('Compare')}><FlaskConical size={16} /> Compare retrievers</button>}</div>
 
